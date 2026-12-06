@@ -1,6 +1,7 @@
 import User from '../models/User.js';
 import { signToken } from '../utils/jwt.js';
 import { validateLoginInput, validateRegisterInput } from '../utils/validators.js';
+import { isMemoryStoreActive, memUser } from '../utils/memoryStore.js';
 
 export const register = async (req, res, next) => {
   try {
@@ -16,6 +17,31 @@ export const register = async (req, res, next) => {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
+
+    if (isMemoryStoreActive()) {
+      const existing = memUser.findByEmail(normalizedEmail);
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          message: 'An account with this email already exists. Please sign in instead.',
+        });
+      }
+      const user = await memUser.create({
+        name: String(name).trim(),
+        email: normalizedEmail,
+        password: String(password),
+        phone: phone ? String(phone).trim() : '',
+        role: 'USER',
+      });
+      const token = signToken(user._id.toString());
+      return res.status(201).json({
+        success: true,
+        message: 'Account created successfully.',
+        token,
+        user: user.toJSON(),
+      });
+    }
+
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
       return res.status(409).json({
@@ -59,6 +85,24 @@ export const login = async (req, res, next) => {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
+
+    if (isMemoryStoreActive()) {
+      const user = memUser.findByEmail(normalizedEmail);
+      if (!user || !(await memUser.comparePassword(user, String(password)))) {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid email or password.',
+        });
+      }
+      const token = signToken(user._id.toString());
+      return res.json({
+        success: true,
+        message: 'Signed in successfully.',
+        token,
+        user: user.toJSON(),
+      });
+    }
+
     const user = await User.findOne({ email: normalizedEmail }).select('+password');
 
     if (!user || !(await user.comparePassword(String(password)))) {
@@ -109,6 +153,15 @@ export const updateProfile = async (req, res, next) => {
     }
     if (phone !== undefined) updates.phone = String(phone).trim();
     if (avatar !== undefined) updates.avatar = String(avatar).trim();
+
+    if (isMemoryStoreActive()) {
+      const updatedUser = memUser.updateById(req.user._id, updates);
+      return res.json({
+        success: true,
+        message: 'Profile updated successfully.',
+        user: updatedUser.toJSON(),
+      });
+    }
 
     const updatedUser = await User.findByIdAndUpdate(req.user._id, updates, {
       new: true,

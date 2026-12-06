@@ -2,11 +2,22 @@ import Property from '../models/Property.js';
 import Booking from '../models/Booking.js';
 import User from '../models/User.js';
 import { validatePropertyInput } from '../utils/validators.js';
+import { isMemoryStoreActive, memProperty } from '../utils/memoryStore.js';
 
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const getProperties = async (req, res, next) => {
   try {
+    if (isMemoryStoreActive()) {
+      const result = memProperty.query(req.query);
+      return res.json({
+        success: true,
+        data: result.properties,
+        cities: result.cities,
+        pagination: result.pagination,
+      });
+    }
+
     const {
       search = '',
       status = 'all',
@@ -112,7 +123,9 @@ export const getProperties = async (req, res, next) => {
 
 export const getPropertyById = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id).populate('owner', 'name email avatar');
+    const property = isMemoryStoreActive()
+      ? memProperty.findById(req.params.id, { populateOwner: true })
+      : await Property.findById(req.params.id).populate('owner', 'name email avatar');
     if (!property) {
       return res.status(404).json({
         success: false,
@@ -131,7 +144,9 @@ export const getPropertyById = async (req, res, next) => {
 
 export const getMyProperties = async (req, res, next) => {
   try {
-    const properties = await Property.find({ owner: req.user._id }).sort({ createdAt: -1 });
+    const properties = isMemoryStoreActive()
+      ? memProperty.findByOwner(req.user._id)
+      : await Property.find({ owner: req.user._id }).sort({ createdAt: -1 });
     res.json({
       success: true,
       data: properties,
@@ -191,7 +206,7 @@ export const createProperty = async (req, res, next) => {
             .filter(Boolean)
         : ['Parking', 'Security', 'Power Backup'];
 
-    const property = await Property.create({
+    const propertyPayload = {
       title: String(title).trim(),
       description: String(description).trim(),
       price: Number(price),
@@ -220,7 +235,11 @@ export const createProperty = async (req, res, next) => {
           'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80',
       },
       owner: req.user._id,
-    });
+    };
+
+    const property = isMemoryStoreActive()
+      ? memProperty.create(propertyPayload)
+      : await Property.create(propertyPayload);
 
     res.status(201).json({
       success: true,
@@ -234,7 +253,10 @@ export const createProperty = async (req, res, next) => {
 
 export const updateProperty = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id);
+    const useMemory = isMemoryStoreActive();
+    const property = useMemory
+      ? memProperty.findById(req.params.id)
+      : await Property.findById(req.params.id);
     if (!property) {
       return res.status(404).json({
         success: false,
@@ -279,18 +301,28 @@ export const updateProperty = async (req, res, next) => {
       'agent',
     ];
 
+    const updates = {};
     for (const field of allowedFields) {
       if (req.body[field] !== undefined) {
-        property[field] = req.body[field];
+        updates[field] = req.body[field];
+        if (!useMemory) property[field] = req.body[field];
       }
     }
 
     if (req.user.role === 'ADMIN') {
-      if (req.body.isFeatured !== undefined) property.isFeatured = Boolean(req.body.isFeatured);
-      if (req.body.isVerified !== undefined) property.isVerified = Boolean(req.body.isVerified);
+      if (req.body.isFeatured !== undefined) {
+        updates.isFeatured = Boolean(req.body.isFeatured);
+        if (!useMemory) property.isFeatured = Boolean(req.body.isFeatured);
+      }
+      if (req.body.isVerified !== undefined) {
+        updates.isVerified = Boolean(req.body.isVerified);
+        if (!useMemory) property.isVerified = Boolean(req.body.isVerified);
+      }
     }
 
-    const updated = await property.save();
+    const updated = useMemory
+      ? memProperty.updateById(req.params.id, updates)
+      : await property.save();
 
     res.json({
       success: true,
@@ -304,7 +336,10 @@ export const updateProperty = async (req, res, next) => {
 
 export const deleteProperty = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id);
+    const useMemory = isMemoryStoreActive();
+    const property = useMemory
+      ? memProperty.findById(req.params.id)
+      : await Property.findById(req.params.id);
     if (!property) {
       return res.status(404).json({
         success: false,
@@ -320,11 +355,15 @@ export const deleteProperty = async (req, res, next) => {
       });
     }
 
-    await Promise.all([
-      Property.deleteOne({ _id: property._id }),
-      Booking.deleteMany({ property: property._id }),
-      User.updateMany({ favorites: property._id }, { $pull: { favorites: property._id } }),
-    ]);
+    if (useMemory) {
+      memProperty.deleteById(property._id);
+    } else {
+      await Promise.all([
+        Property.deleteOne({ _id: property._id }),
+        Booking.deleteMany({ property: property._id }),
+        User.updateMany({ favorites: property._id }, { $pull: { favorites: property._id } }),
+      ]);
+    }
 
     res.json({
       success: true,

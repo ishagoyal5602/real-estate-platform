@@ -10,6 +10,7 @@ import favoriteRoutes from './routes/favoriteRoutes.js';
 import bookingRoutes from './routes/bookingRoutes.js';
 import inquiryRoutes from './routes/inquiryRoutes.js';
 import { notFound, errorHandler } from './middleware/errorMiddleware.js';
+import { isMemoryStoreActive } from './utils/memoryStore.js';
 
 const app = express();
 
@@ -62,7 +63,12 @@ app.get('/', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
-  const dbState = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
+  const dbState =
+    mongoose.connection.readyState === 1
+      ? 'connected'
+      : isMemoryStoreActive()
+        ? 'in-memory'
+        : 'disconnected';
   res.json({
     success: true,
     service: 'RealtyIndosys API',

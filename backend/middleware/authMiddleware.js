@@ -1,5 +1,9 @@
 import User from '../models/User.js';
 import { verifyToken } from '../utils/jwt.js';
+import { isMemoryStoreActive, memUser } from '../utils/memoryStore.js';
+
+const findAuthUser = (id) =>
+  isMemoryStoreActive() ? memUser.findById(id) : User.findById(id);
 
 /**
  * Verifies Bearer JWT token and attaches the authenticated user to req.user.
@@ -17,7 +21,7 @@ export const protect = async (req, res, next) => {
     const token = authHeader.split(' ')[1];
     const decoded = verifyToken(token);
 
-    const user = await User.findById(decoded.id);
+    const user = await findAuthUser(decoded.id);
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -44,7 +48,7 @@ export const optionalAuth = async (req, res, next) => {
     if (authHeader.startsWith('Bearer ')) {
       const token = authHeader.split(' ')[1];
       const decoded = verifyToken(token);
-      const user = await User.findById(decoded.id);
+      const user = await findAuthUser(decoded.id);
       if (user) req.user = user;
     }
   } catch {

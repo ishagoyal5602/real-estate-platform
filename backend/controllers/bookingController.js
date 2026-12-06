@@ -1,5 +1,6 @@
 import Booking from '../models/Booking.js';
 import Property from '../models/Property.js';
+import { isMemoryStoreActive, memBooking, memProperty } from '../utils/memoryStore.js';
 
 export const createBooking = async (req, res, next) => {
   try {
@@ -12,7 +13,10 @@ export const createBooking = async (req, res, next) => {
       });
     }
 
-    const property = await Property.findById(propertyId);
+    const useMemory = isMemoryStoreActive();
+    const property = useMemory
+      ? memProperty.findById(propertyId)
+      : await Property.findById(propertyId);
     if (!property) {
       return res.status(404).json({
         success: false,
@@ -20,7 +24,7 @@ export const createBooking = async (req, res, next) => {
       });
     }
 
-    const booking = await Booking.create({
+    const bookingPayload = {
       property: property._id,
       user: req.user._id,
       date: String(date),
@@ -28,7 +32,18 @@ export const createBooking = async (req, res, next) => {
       phone: phone ? String(phone).trim() : req.user.phone || '',
       notes: notes ? String(notes).trim() : '',
       status: 'PENDING',
-    });
+    };
+
+    if (useMemory) {
+      const populated = memBooking.create(bookingPayload);
+      return res.status(201).json({
+        success: true,
+        message: 'Site visit requested successfully.',
+        data: populated,
+      });
+    }
+
+    const booking = await Booking.create(bookingPayload);
 
     const populated = await Booking.findById(booking._id)
       .populate('property', 'title location price images status')
@@ -46,9 +61,11 @@ export const createBooking = async (req, res, next) => {
 
 export const getMyBookings = async (req, res, next) => {
   try {
-    const bookings = await Booking.find({ user: req.user._id })
-      .populate('property', 'title location price images status address type')
-      .sort({ createdAt: -1 });
+    const bookings = isMemoryStoreActive()
+      ? memBooking.findByUser(req.user._id)
+      : await Booking.find({ user: req.user._id })
+          .populate('property', 'title location price images status address type')
+          .sort({ createdAt: -1 });
 
     res.json({
       success: true,
@@ -61,10 +78,12 @@ export const getMyBookings = async (req, res, next) => {
 
 export const getAllBookings = async (req, res, next) => {
   try {
-    const bookings = await Booking.find()
-      .populate('property', 'title location price images status')
-      .populate('user', 'name email phone')
-      .sort({ createdAt: -1 });
+    const bookings = isMemoryStoreActive()
+      ? memBooking.findAll()
+      : await Booking.find()
+          .populate('property', 'title location price images status')
+          .populate('user', 'name email phone')
+          .sort({ createdAt: -1 });
 
     res.json({
       success: true,
@@ -87,7 +106,10 @@ export const updateBookingStatus = async (req, res, next) => {
       });
     }
 
-    const booking = await Booking.findById(req.params.id);
+    const useMemory = isMemoryStoreActive();
+    const booking = useMemory
+      ? memBooking.findRawById(req.params.id)
+      : await Booking.findById(req.params.id);
     if (!booking) {
       return res.status(404).json({
         success: false,
@@ -103,6 +125,15 @@ export const updateBookingStatus = async (req, res, next) => {
           message: 'You are only authorized to cancel your own bookings.',
         });
       }
+    }
+
+    if (useMemory) {
+      const populated = memBooking.updateStatus(booking._id, status);
+      return res.json({
+        success: true,
+        message: `Booking status updated to ${status}.`,
+        data: populated,
+      });
     }
 
     booking.status = status;
