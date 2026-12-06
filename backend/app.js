@@ -15,7 +15,7 @@ const app = express();
 
 const configuredOrigins = (process.env.CLIENT_URL || '')
   .split(',')
-  .map((o) => o.trim())
+  .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
 const defaultDevOrigins = [
@@ -52,6 +52,14 @@ app.use(express.urlencoded({ extended: true }));
 if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
+
+app.get('/', (req, res) => {
+  res.json({
+    success: true,
+    service: 'RealtyIndosys API',
+    health: '/api/health',
+  });
+});
 
 app.get('/api/health', (req, res) => {
   const dbState = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
